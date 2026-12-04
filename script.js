@@ -23,9 +23,10 @@ class AnimationController{
 		this.slider.addEventListener("input", () =>{
 			clearInterval(this.animationInterval)
 			this.progress = parseInt( this.slider.value)
-			let slider_frame = this.frames[this.progress] 
+			let slider_frame = this.frames[this.progress]
 			MAZE_color.data = slider_frame
 			this.state = "pause"
+			this.set_editing_locked(false)
 			console.log("progress:", this.progress, "slider progress =", this.slider.value)
 		})
 
@@ -51,6 +52,7 @@ class AnimationController{
 
 		if (this.state == "pause"){
 			this.state = "play"
+			this.set_editing_locked(true)
 			this.slider.min = 0
 			this.slider.max = this.frames.length-1
 			this.slider.value = this.progress
@@ -62,6 +64,7 @@ class AnimationController{
 				if (this.progress == this.frames.length){
 					clearInterval(this.animationInterval)
 					this.state = "pause"
+					this.set_editing_locked(false)
 					return
 				}
 
@@ -80,8 +83,27 @@ class AnimationController{
 		else{
 			this.state = "pause"
 			clearInterval(this.animationInterval)
-		}	
-	}	
+			this.set_editing_locked(false)
+		}
+	}
+
+	is_playing(){
+		return this.state == "play"
+	}
+
+	set_editing_locked(locked){
+		/**
+		 * while the animation plays, the map can't be edited:
+		 * every button except the play button is disabled (grayed out)
+		 * and mouseDragged() ignores painting
+		 */
+		for (let btn of document.querySelectorAll("button")){
+			if (btn === this.playButton){
+				continue
+			}
+			btn.disabled = locked
+		}
+	}
 
 	rewind(){
 		//does not pause animation, just skips a frame
@@ -95,19 +117,60 @@ class AnimationController{
 
 
 
+function mouse_on_canvas(){
+	return mouseX >= 0 && mouseX <= width && mouseY >= 0 && mouseY <= height
+}
+
+function mousePressed(){
+	// right click on the canvas starts panning the camera
+	CAMERA.is_panning = (mouseButton === RIGHT && mouse_on_canvas())
+	CAMERA.last_mouse_x = mouseX
+	CAMERA.last_mouse_y = mouseY
+}
+
+function mouseReleased(){
+	CAMERA.is_panning = false
+}
+
+function mouseWheel(event){
+	if (!mouse_on_canvas()){
+		return // let the page scroll normally
+	}
+	CAMERA.zoom(event.delta)
+	return false // stop the page from scrolling while zooming
+}
+
 function mouseDragged(){
 
+	if (CAMERA.is_panning){
+		// how far the mouse moved since the last drag event
+		CAMERA.pan(mouseX - CAMERA.last_mouse_x, mouseY - CAMERA.last_mouse_y)
+		CAMERA.last_mouse_x = mouseX
+		CAMERA.last_mouse_y = mouseY
+		return
+	}
+	if (mouseButton !== LEFT){
+		return
+	}
 
-	if (mouseX < MAZE.x || mouseX > MAZE.X + MAZE.width || mouseY < MAZE.y || mouseY > MAZE.y  + MAZE.height  ){
+	if (animationController.is_playing()){
+		return // no editing the map while the animation plays
+	}
+
+	if (!mouse_on_canvas()){
 		return
 	}
 	/**
-	 * 1. transform our mouseX & mouseY coordinate to row & col number ( base on cell size, and maze x y location)
+	 * 1. shoot a ray from the camera through the mouse, and see which tile it hits (row & col number)
 	 * 2. change that particular tile to a 1
-	 * 
+	 *
 	 */
-	var row_mouse_pos = Math.floor(mouseY/MAZE.cellsize)
-	var col_mouse_pos = Math.floor(mouseX/MAZE.cellsize)
+	let picked = CAMERA.pick_cell(mouseX, mouseY, MAZE)
+	if (picked == null){
+		return // mouse is over the sea, not the island
+	}
+	var row_mouse_pos = picked[0]
+	var col_mouse_pos = picked[1]
 	// if color is start or end, make sure theres only 1 tile being marked
 	if (COLOR == 6 || COLOR == 7){
 		if ( prevCol != null && prevRow != null){
@@ -157,6 +220,16 @@ var animation_slider = document.getElementById("animation_slider")
 
 
 
+var SKY_COLOR = [184, 214, 236]
+var SUN_DIR = normalize_vector([-0.65, 0.68, 0.35]) // direction towards the sun (y up), from the front left
+
+function normalize_vector(v){
+	let len = Math.sqrt(v[0]*v[0] + v[1]*v[1] + v[2]*v[2])
+	return [v[0]/len, v[1]/len, v[2]/len]
+}
+
+var CAMERA = new BirdsEyeCamera()
+var OCEAN = new Ocean(4200, 220)
 var animationController = new AnimationController()
 var MAZE = new Maze(canvasX,canvasY,canvasW,canvasH,"white", CELLSIZE)
 MAZE.createEmptyMaze()
@@ -285,7 +358,8 @@ var myCanvas;
 
 // runs stop when the page is loaded
 function setup() {
-	 myCanvas = createCanvas(canvasW, canvasH, document.getElementById("myCanvas"));
+	 myCanvas = createCanvas(canvasW, canvasH, WEBGL, document.getElementById("myCanvas"));
+	 CAMERA.attach(myCanvas)
 
 	//console.log(convertToGraph(MAZE))
 }
@@ -294,10 +368,17 @@ function setup() {
 // is repeatedly called roughly 60times per second
 function draw() {
 
-	background(120,120,120);
+	background(SKY_COLOR[0], SKY_COLOR[1], SKY_COLOR[2]);
+
+	CAMERA.update()
+
+	// sunlight. p5 wants the direction the light travels, and its y axis points down
+	ambientLight(100, 106, 120)
+	directionalLight(255, 244, 226, -SUN_DIR[0], SUN_DIR[1], -SUN_DIR[2])
 
 	MAZE.render_map()
-	MAZE_color.render_color()
+	OCEAN.render(MAZE, CAMERA, SUN_DIR, SKY_COLOR)
+	MAZE_color.render_color(MAZE)
 
 }
 
